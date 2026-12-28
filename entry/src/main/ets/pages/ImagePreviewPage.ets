@@ -261,7 +261,7 @@ export struct ImagePreviewPage {
       }
       const extension = MediaUrlUtils.preferredImageExtension(imageUrl, result.contentType)
       const title = MediaUrlUtils.imageTitleFromUrl(imageUrl)
-      tempPath = this.writeTempImage(result.buffer, extension)
+      tempPath = await this.writeTempImage(result.buffer, extension)
 
       this.showToast(
         AppStrings.text(
@@ -278,7 +278,7 @@ export struct ImagePreviewPage {
       )
     } finally {
       if (tempPath) {
-        this.removeTempImage(tempPath)
+        await this.removeTempImage(tempPath)
       }
       this.isSaving = false
     }
@@ -323,16 +323,22 @@ export struct ImagePreviewPage {
     }
   }
 
-  private writeTempImage(buffer: ArrayBuffer, extension: string): string {
+  private async writeTempImage(buffer: ArrayBuffer, extension: string): Promise<string> {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext
     const filePath = `${context.filesDir}/v2next_image_${Date.now()}.${extension}`
     let file: fileIo.File | null = null
+    let written: boolean = false
     try {
-      file = fileIo.openSync(
+      file = await fileIo.open(
         filePath,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC,
       )
-      fileIo.writeSync(file.fd, buffer)
+      const bytesWritten: number = await fileIo.write(file.fd, buffer)
+      written = bytesWritten === buffer.byteLength
+      if (!written) {
+        // Use the localized write error below instead of passing a partial image to Photos.
+        throw new Error()
+      }
       return filePath
     } catch (error) {
       const e = error as Error
@@ -344,7 +350,10 @@ export struct ImagePreviewPage {
           ),
       )
     } finally {
-      this.closeFile(file)
+      await this.closeFile(file)
+      if (file && !written) {
+        await this.removeTempImage(filePath)
+      }
     }
   }
 
@@ -387,23 +396,23 @@ export struct ImagePreviewPage {
           ),
       )
     } finally {
-      this.closeFile(srcFile)
-      this.closeFile(desFile)
+      await this.closeFile(srcFile)
+      await this.closeFile(desFile)
     }
   }
 
-  private closeFile(file: fileIo.File | null): void {
+  private async closeFile(file: fileIo.File | null): Promise<void> {
     if (!file) {
       return
     }
     try {
-      fileIo.closeSync(file)
+      await fileIo.close(file)
     } catch (_error) {}
   }
 
-  private removeTempImage(filePath: string): void {
+  private async removeTempImage(filePath: string): Promise<void> {
     try {
-      fileIo.unlinkSync(filePath)
+      await fileIo.unlink(filePath)
     } catch (_error) {}
   }
 
